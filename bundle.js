@@ -8157,7 +8157,7 @@ async function quick_editor (opts) {
   let init; let data; let port; let labels; let nesting_limit; let top_first; let select = []
   const current_data = {}
 
-  const { sdb, io, net } = await get(opts.sid)
+  const { sdb, io } = await get(opts.sid)
   const { drive } = sdb
 
   const on = {
@@ -8241,7 +8241,7 @@ async function quick_editor (opts) {
 
   function register_port_channel (port) {
     const { by, to } = port
-    item.set(port.to, port)
+    item.set('page', port)
 
     port.onmessage = on_port_message
 
@@ -8258,7 +8258,6 @@ async function quick_editor (opts) {
     }
   }
 
-  await io.at(net.page.id)
   is_called = true
   return el
 
@@ -8331,7 +8330,7 @@ async function quick_editor (opts) {
     current_data.radio = radio
   }
   async function menu_click (call) {
-    port = await item.get(net.page.id)
+    port = await item.get('page')
     menu.classList.toggle('hidden')
     if (init) { return }
     init = true
@@ -12387,16 +12386,19 @@ async function ui_gallery (opts = {}) {
     }
   }
 
-  const editor_subs = await sdb.get_sub('ui_gallery>quick_editor')
   // const subs = await sdb.watch(onbatch)
-  const subs = (await sdb.watch(onbatch)).filter(is_even_index)
+  const all_subs = await sdb.watch(onbatch)
+  const editor_subs = all_subs.filter(is_editor_sub)
+  const subs = all_subs.filter(is_even_index)
 
   function is_even_index (_, index) { return index % 2 === 0 }
+  function is_editor_sub (sub) { return sub.type && sub.type.endsWith('>quick_editor') }
 
+  if (!editor_subs.length) console.error('ui_gallery: no quick_editor subs found, the editor will not render')
   console.log('Page subs', subs)
   const nav_menu_element = await navbar(subs[names.length], names, initial_checked_indices, menu_callbacks)
 
-  const main_editor = editor_subs[0] ? await editor(editor_subs[0]) : null
+  const main_editor = await make_editor(editor_subs[0])
   navbar_slot.replaceWith(nav_menu_element, main_editor || document.createElement('div'))
   await create_component(entries)
   update_resize(resize_enabled)
@@ -12430,6 +12432,13 @@ async function ui_gallery (opts = {}) {
         send.theme_widget('update_steps_wizard_for_app', refs, data)
       }
     }
+  }
+
+  async function make_editor (sub) {
+    if (!sub) return null
+    const editor_el = await editor(sub)
+    await sdbio.at(admin.status.a2i[admin.status.s2i[sub.sid]])
+    return editor_el
   }
 
   function io_up () {
@@ -12477,7 +12486,7 @@ async function ui_gallery (opts = {}) {
 
       const node_id = admin.status.s2i[sub.sid]
       const editor_index = index + 1
-      const component_editor = editor_subs[editor_index] ? await editor(editor_subs[editor_index]) : null
+      const component_editor = await make_editor(editor_subs[editor_index])
       inner.append(component_content, component_editor || document.createElement('div'))
 
       const result = {}
@@ -12504,7 +12513,6 @@ async function ui_gallery (opts = {}) {
       if (editor_subs[editor_index]) {
         const editor_id = admin.status.a2i[admin.status.s2i[editor_subs[editor_index].sid]]
         const port = await item.get(editor_id)
-        // await sdbio.at(editor_id)
         port.postMessage(result)
       }
 
@@ -12670,7 +12678,6 @@ async function ui_gallery (opts = {}) {
     if (!editor_subs[0]) return
     const editor_id = admin.status.a2i[admin.status.s2i[editor_subs[0].sid]]
     const port = await item.get(editor_id)
-    // await sdbio.at(editor_id)
     port.postMessage(result)
   }
 }
@@ -12903,7 +12910,7 @@ function fallback_module () {
     }
   }
   for (let i = 0; i < Object.keys(subs).length - 1; i++) {
-    subs.quick_editor[i] = quick_editor$
+    subs.quick_editor[i] = ''
   }
 
   return {
@@ -13045,13 +13052,6 @@ function fallback_module () {
       'docs_style/': {},
       'docs/': {}
     }
-  }
-  function quick_editor$ (args, tools, [quick_editor]) {
-    const state = quick_editor()
-    state.net = {
-      page: {}
-    }
-    return state
   }
   function subgen (name) {
     subs[name] = {
