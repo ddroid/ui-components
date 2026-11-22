@@ -9689,7 +9689,6 @@ async function component (opts, invite) {
       sync_tab_count: handle_sync_tab_count
     }
     return function onmessage (msg) {
-      console.error('tabs: message from up', msg)
       ;(on[msg.type] || onfail)(msg)
     }
     function handle_add_link_tab ({ data }) { add_link_tab(data) }
@@ -11294,6 +11293,7 @@ async function theme_widget (opts, invite) {
 
   let program_container_el = null
   let taskbar_el = null
+  const program_container_queue = []
   io.on = {
     up: io_up(),
     program_container: io_program_container(),
@@ -11306,6 +11306,7 @@ async function theme_widget (opts, invite) {
   taskbar_slot.replaceWith(taskbar_el)
 
   program_container_el = await program_container({ ...subs[0] }, io.invite('program_container', { up: id }))
+  program_container_queue.splice(0).forEach(send_program_container)
   program_container_el.classList.add('program-container')
   program_container_slot.replaceWith(program_container_el)
 
@@ -11346,11 +11347,9 @@ async function theme_widget (opts, invite) {
       handler(msg)
 
       function root_update_actions_for_app (msg) {
-        if (_.program_container) _.program_container(msg.type, msg.head ? { cause: msg.head } : {}, msg.data)
-        else setTimeout(root_retry_send_program_container, 500, msg)
+        send_program_container(msg)
       }
 
-      function root_retry_send_program_container (msg) { _.program_container(msg.type, msg.head ? { cause: msg.head } : {}, msg.data) }
       function root_forward_taskbar (msg) { _.taskbar(msg.type, msg.head ? { cause: msg.head } : {}, msg.data) }
     }
   }
@@ -11400,9 +11399,15 @@ async function theme_widget (opts, invite) {
 
       function taskbar_forward_ui_focus (msg) { handle_ui_focus(msg) }
       function taskbar_forward_up (msg) { _.up(msg.type, msg.head ? { cause: msg.head } : {}, msg.data) }
-      function taskbar_forward_program_container (msg) { _.program_container(msg.type, msg.head ? { cause: msg.head } : {}, msg.data) }
-      function taskbar_docs_toggle (msg) { _.program_container(msg.type, msg.head ? { cause: msg.head } : {}, msg.data) }
+      function taskbar_forward_program_container (msg) { send_program_container(msg) }
+      function taskbar_docs_toggle (msg) { send_program_container(msg) }
     }
+  }
+
+  // messages for program_container wait in the queue until it has accepted its invite
+  function send_program_container (msg) {
+    if (!_.program_container) return program_container_queue.push(msg)
+    _.program_container(msg.type, msg.head ? { cause: msg.head } : {}, msg.data)
   }
 }
 
@@ -11693,7 +11698,6 @@ async function tile_manager(opts, invite) {
   function set_collapse_level(level) {
     const max_level = get_max_collapse_level()
     layout.manual_level = Math.max(0, Math.min(level, max_level))
-    console.error('tile_manager: set_collapse_level', layout.manual_level, '(max:', max_level, ')')
     refresh_layout().catch(on_layout_error)
   }
 
@@ -11799,12 +11803,9 @@ async function tile_manager(opts, invite) {
       sid: sub_entry.sid
     }
     tile_registry[tile_id] = tile_info
-    console.error('tile_manager: tile_info added for tile', tile_id)
 
     io.on[`tile_${tile_id}`] = io_tile(tile_id)
-    console.error('tile_manager: handler registered for tile_' + tile_id)
     const tile_invite = io.invite(`tile_${tile_id}`, { up: id })
-    console.error('tile_manager: invite created for tile_' + tile_id, '_[tile_' + tile_id + '] exists:', !!_[`tile_${tile_id}`])
 
     const component = tile_id === 0 ? theme_widget : tab_group
     const tile_el = await component(
@@ -11814,7 +11815,6 @@ async function tile_manager(opts, invite) {
 
     tile_info.element = tile_el
 
-    console.error('tile_manager: created tile', tile_id)
     return tile_id
   }
 
@@ -11919,11 +11919,9 @@ async function tile_manager(opts, invite) {
   function io_tile(tile_id) {
     return function tile_protocol(msg) {
       const { type, data } = msg
-      console.error(`tile_manager: message from tile_${tile_id}`, type, data)
 
       if (type === 'tab_group_tile_clicked') {
         const target_tile = data && typeof data.tile_id === 'number' ? data.tile_id : null
-        console.error('tile_manager: folded tab clicked, revealing tile', target_tile)
         if (target_tile !== null) layout.focused_tile = target_tile
         set_collapse_level(target_tile === null ? 0 : pick_level_showing_tile(target_tile))
         return
@@ -11955,15 +11953,12 @@ async function tile_manager(opts, invite) {
       }
 
       if (tile_id !== 0 && type === 'all_tabs_closed') {
-        console.error('tile_manager: all tabs closed in split tile', tile_id)
         handle_merge(tile_id)
         return
       }
 
       if (type === 'action_auto_completed' || type === 'action_complete') {
-        console.error('tile_manager: action completed, checking for split', data)
         const action = data?.selected_action
-        console.error('tile_manager: action name:', action?.name)
         if (action?.name === 'Split Tile') {
           let direction = null
 
@@ -11971,7 +11966,6 @@ async function tile_manager(opts, invite) {
             try {
               const results = JSON.parse(data.result)
               direction = results[0]
-              console.error('tile_manager: direction from result:', direction)
             } catch (e) {
               console.error('tile_manager: failed to parse result', e)
             }
@@ -11979,14 +11973,12 @@ async function tile_manager(opts, invite) {
 
           if (!direction) {
             const split_step = action.steps.find(s => s.component === 'form_tile_split_choice')
-            console.error('tile_manager: split_step found:', split_step)
             if (split_step && split_step.data) {
               direction = split_step.data
             }
           }
 
           if (direction) {
-            console.error('tile_manager: split requested', direction, 'from tile', tile_id)
             handle_split(tile_id, direction)
           } else {
             console.error('tile_manager: no direction found, cannot split')
@@ -12035,13 +12027,9 @@ async function tile_manager(opts, invite) {
     }
 
     await refresh_layout()
-
-    console.error('tile_manager: split complete', direction, get_tiles().length, 'tiles')
   }
 
   function handle_merge(tile_id_to_remove) {
-    console.error('tile_manager: handle_merge', tile_id_to_remove)
-
     const match = find_leaf_node(tile_id_to_remove)
     if (!match || !match.parent) {
       console.error('tile_manager: tile not found for merge', tile_id_to_remove)
@@ -12069,8 +12057,6 @@ async function tile_manager(opts, invite) {
     delete tile_tabs[tile_id_to_remove]
 
     refresh_layout().catch(on_layout_error)
-
-    console.error('tile_manager: merge complete, tiles remaining:', get_tiles().length)
   }
 
   function replace_split_parent(node, target_parent, replacement_node) {
@@ -12086,7 +12072,6 @@ async function tile_manager(opts, invite) {
   }
 
   function set_focused_tile(tile_id) {
-    console.error('tile_manager: set_focused_tile', tile_id)
     layout.focused_tile = tile_id
 
     for (const tile of get_tiles()) {
@@ -12111,11 +12096,8 @@ async function tile_manager(opts, invite) {
       return
     }
 
-    console.error('tile_manager: sending cached actions to tile_' + tile_id)
-
     for (const [type, data] of Object.entries(cached_actions)) {
       if (data !== null) {
-        console.error('tile_manager: sending cached', type, 'to tile_' + tile_id)
         send(type, {}, data)
       }
     }
@@ -12129,10 +12111,8 @@ async function tile_manager(opts, invite) {
     }
     return function onmessage(msg) {
       const { type, data } = msg
-      console.error('tile_manager: message from root', type, 'tiles:', get_tiles().length)
       if (cacheable[type]) {
         cached_actions[type] = data
-        console.error('tile_manager: cached', type)
       }
       const refs = msg.head ? { cause: msg.head } : {}
       for (const tile of get_tiles()) {
