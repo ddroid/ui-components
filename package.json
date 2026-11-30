@@ -15,8 +15,8 @@
   "type": "commonjs",
   "main": "src/index.js",
   "scripts": {
-    "start": "budo web/page.js:bundle.js --dir . --live --open -- -i STATE",
-    "build": "browserify web/page.js -i STATE -o bundle.js",
+    "start": "budo web/page.js:bundle.js --dir . --live --open -- -i STATE -i DOCS",
+    "build": "browserify web/page.js -i STATE -i DOCS -o bundle.js",
     "lint": "standardx --fix",
     "test": "vitest run"
   },
@@ -46,6 +46,7 @@
     ]
   },
   "dependencies": {
+    "devkit": "github:ddroid/devkit#1669be016d181d0dc91773d521688d5e0e94eea7",
     "graph-explorer": "github:ddroid/graph-explorer#9373079f78ab5c56ac7e02a9e2d234f5de8ff631"
   }
 }
