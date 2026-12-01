@@ -287,59 +287,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/devkit.js")
-},{"STATE":1,"net":1,"program_container":16,"taskbar":23}],3:[function(require,module,exports){
-(function (global){(function (){
-module.exports = function DEBUG (filename) {
-  return function (sid) { return create_context(filename, sid) }
-}
-
-const DEFAULT_FLAGS = {
-  show_default_entries: true
-}
-
-const scope = typeof window !== 'undefined' ? window : global
-
-if (!scope.__DEBUG_GLOBAL_STATE__) {
-  scope.__DEBUG_GLOBAL_STATE__ = {
-    flags: { ...DEFAULT_FLAGS },
-    listeners: []
-  }
-}
-
-const state = scope.__DEBUG_GLOBAL_STATE__
-
-function set_flag (name, value) {
-  if (state.flags[name] === value) return
-  state.flags[name] = value
-  state.listeners.forEach(notify)
-
-  function notify (listener) { listener(name, value) }
-}
-
-function get_flag (name) { return state.flags[name] }
-
-function get_flags () { return { ...state.flags } }
-
-function on_change (listener) {
-  state.listeners.push(listener)
-  return unsubscribe
-
-  function unsubscribe () { state.listeners = state.listeners.filter(keep) }
-  function keep (l) { return l !== listener }
-}
-
-function create_context (filename, sid) {
-  return {
-    get_flag,
-    get_flags,
-    set_flag,
-    on_change,
-    meta: { component: filename, sid }
-  }
-}
-
-}).call(this)}).call(this,typeof global !== "undefined" ? global : typeof self !== "undefined" ? self : typeof window !== "undefined" ? window : {})
-},{}],4:[function(require,module,exports){
+},{"STATE":1,"net":1,"program_container":15,"taskbar":22}],3:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -386,7 +334,7 @@ async function action_bar (opts, invite) {
     name: 'Toggle Console History',
     info: 'Open or close the console history.',
     icon: 'console',
-    status: { hidden: true },
+    status: {},
     steps: [],
     run: toggle_console_history
   }
@@ -640,7 +588,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/action_bar/action_bar.js")
-},{"DOCS":1,"STATE":1,"net":1,"quick_actions":17}],5:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"net":1,"quick_actions":16}],4:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -1080,7 +1028,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/action_executor/action_executor.js")
-},{"STATE":1,"net":1,"program":15,"steps_wizard":18}],6:[function(require,module,exports){
+},{"STATE":1,"net":1,"program":14,"steps_wizard":17}],5:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -1427,13 +1375,12 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/actions/actions.js")
-},{"DOCS":1,"STATE":1,"net":1}],7:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"net":1}],6:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
 const { get } = statedb(fallback_module)
 const DOCS = require('DOCS')
-const DEBUG = require('DEBUG')
 const net = require('net')
 
 module.exports = console_history
@@ -1445,7 +1392,8 @@ async function console_history (opts, invite) {
   const on = {
     style: inject,
     commands: oncommands,
-    icons: iconject
+    icons: iconject,
+    flags: onflags
   }
 
   const el = document.createElement('div')
@@ -1477,19 +1425,29 @@ async function console_history (opts, invite) {
   let search_term = ''
   let dricons = []
   let docs_actions = []
+  let visible_commands = []
+  let show_default_entries = true
   const docs = DOCS(__filename)(opts.sid)
-  const debug = DEBUG(__filename)(opts.sid)
   const { io, _ } = net(id)
-  debug.on_change(on_debug_change)
 
   // Register actions with DOCS system
   const actions_file = await drive.get('actions/commands.json')
   if (actions_file.raw) {
     docs_actions = typeof actions_file.raw === 'string' ? JSON.parse(actions_file.raw) : actions_file.raw
-    docs.register_actions(docs_actions)
   } else {
     console.error('actions.json not found')
   }
+  const select_action = {
+    name: 'Select History Entry',
+    info: 'Select the chosen entry in command history.',
+    icon: 'history',
+    status: {},
+    steps: [
+      { name: 'Choose Entry', type: 'mandatory', is_completed: false, component: 'form_input', status: 'default', data: '' }
+    ],
+    run: select_command
+  }
+  docs.register_actions(docs_actions.concat(select_action))
 
   await sdb.watch(onbatch)
   io.on = {
@@ -1544,12 +1502,10 @@ async function console_history (opts, invite) {
   }
 
   function on_toggle_default_entries () {
-    debug.set_flag('show_default_entries', !debug.get_flag('show_default_entries'))
+    drive.put('flags/show_default_entries.json', { value: !show_default_entries })
   }
 
-  function on_debug_change () { render_commands() }
-
-  function create_command_item (command_data, action) {
+  function create_command_item (command_data, index) {
     const command_el = document.createElement('div')
     command_el.className = 'command-item'
 
@@ -1577,8 +1533,8 @@ async function console_history (opts, invite) {
       ${right_html ? `<div class="command-actions">${right_html}</div>` : ''}
     </div>`
 
-    on_command_click.info = action.info
-    on_command_click.opts = { state: { action: action.name } }
+    on_command_click.info = 'Select ' + command_data.name_path + ' in command history.'
+    on_command_click.opts = { state: { index } }
     command_el.onclick = docs.wrap_isolated(on_command_click)
 
     const restore_el = command_el.querySelector('.restore-action')
@@ -1596,18 +1552,16 @@ async function console_history (opts, invite) {
       resolve_closed_tab(command_data, 'Deleted', false)
     }
 
-    function on_command_click (event, $) { $($.state.action) }
+    function on_command_click (event, $) { $('Select History Entry', $.state.index) }
 
     return command_el
   }
   function render_commands () {
     commands_list.replaceChildren()
-    const show_defaults = debug.get_flag('show_default_entries')
-    const base = show_defaults ? live_commands.concat(default_commands) : live_commands.slice()
+    const base = show_default_entries ? live_commands.concat(default_commands) : live_commands.slice()
     const term = search_term.trim().toLowerCase()
     const visible = term ? base.filter(matches_search) : base
-    const actions = visible.map(create_command_action)
-    docs.register_actions(docs_actions.concat(actions))
+    visible_commands = visible
     visible.forEach(append_command_item)
 
     function matches_search (command) {
@@ -1618,26 +1572,19 @@ async function console_history (opts, invite) {
       return haystack.includes(term)
     }
 
-    function create_command_action (command, index) {
-      const name = 'Select History Entry ' + (index + 1)
-      return create_action(name, 'Select ' + command.name_path + ' in command history.', select_command)
-
-      function select_command () {
-        const command_el = commands_list.children[index]
-        const previous = commands_list.querySelector('.command-item.selected')
-        if (previous) previous.classList.remove('selected')
-        command_el.classList.add('selected')
-        _.up('ui_focus', {}, { type: 'command_history', sid: opts.sid })
-        _.up('command_clicked', {}, command)
-      }
-    }
-
     function append_command_item (command, index) {
-      commands_list.appendChild(create_command_item(command, actions[index]))
+      commands_list.appendChild(create_command_item(command, index))
     }
   }
-  function create_action (name, info, run) {
-    return { name, info, icon: 'history', status: { hidden: true }, steps: [], run }
+  function select_command (index) {
+    const command = visible_commands[index]
+    const command_el = commands_list.children[index]
+    if (!command || !command_el) return console.error('console_history: unknown entry', index)
+    const previous = commands_list.querySelector('.command-item.selected')
+    if (previous) previous.classList.remove('selected')
+    command_el.classList.add('selected')
+    _.up('ui_focus', {}, { type: 'command_history', sid: opts.sid })
+    _.up('command_clicked', {}, command)
   }
 
   async function onbatch (batch) {
@@ -1671,6 +1618,11 @@ async function console_history (opts, invite) {
     }
   }
 
+  function onflags (data) {
+    const flag = typeof data[0] === 'string' ? JSON.parse(data[0]) : data[0]
+    show_default_entries = flag.value
+  }
+
   function iconject (data) {
     dricons = {
       file: data[0] || '',
@@ -1688,9 +1640,6 @@ function fallback_module () {
       DOCS: {
         $: ''
       },
-      DEBUG: {
-        $: ''
-      },
       net: {
         $: ''
       }
@@ -1701,9 +1650,6 @@ function fallback_module () {
     return {
       _: {
         DOCS: {
-          0: ''
-        },
-        DEBUG: {
           0: ''
         },
         net: {
@@ -1757,6 +1703,11 @@ function fallback_module () {
                 ]
               }
             ])
+          }
+        },
+        'flags/': {
+          'show_default_entries.json': {
+            raw: { value: true }
           }
         },
         'icons/': {
@@ -2066,7 +2017,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/console_history/console_history.js")
-},{"DEBUG":3,"DOCS":1,"STATE":1,"net":1}],8:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"net":1}],7:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -2215,7 +2166,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/docs_window/docs_window.js")
-},{"STATE":1,"net":1}],9:[function(require,module,exports){
+},{"STATE":1,"net":1}],8:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -2418,7 +2369,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/form_click_rate_test/form_click_rate_test.js")
-},{"DOCS":1,"STATE":1,"net":1}],10:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"net":1}],9:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -2624,7 +2575,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/form_input/form_input.js")
-},{"STATE":1,"net":1}],11:[function(require,module,exports){
+},{"STATE":1,"net":1}],10:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -2797,7 +2748,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/form_tile_split_choice/form_tile_split_choice.js")
-},{"STATE":1,"net":1}],12:[function(require,module,exports){
+},{"STATE":1,"net":1}],11:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -3078,7 +3029,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/graph_viewer/graph_viewer.js")
-},{"./graphdb":13,"STATE":1,"graph-explorer":24,"net":1}],13:[function(require,module,exports){
+},{"./graphdb":12,"STATE":1,"graph-explorer":23,"net":1}],12:[function(require,module,exports){
 module.exports = graphdb
 
 function graphdb (entries) {
@@ -3107,7 +3058,7 @@ function graphdb (entries) {
   function raw () { return entries }
 }
 
-},{}],14:[function(require,module,exports){
+},{}],13:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -3322,7 +3273,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/input_test/input_test.js")
-},{"STATE":1,"net":1}],15:[function(require,module,exports){
+},{"STATE":1,"net":1}],14:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -3442,7 +3393,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/program/program.js")
-},{"STATE":1,"form_click_rate_test":9,"form_input":10,"form_tile_split_choice":11,"input_test":14,"net":1}],16:[function(require,module,exports){
+},{"STATE":1,"form_click_rate_test":8,"form_input":9,"form_tile_split_choice":10,"input_test":13,"net":1}],15:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -3795,6 +3746,7 @@ function fallback_module () {
             style: 'style',
             commands: 'commands',
             icons: 'icons',
+            flags: 'flags',
             scroll: 'scroll',
             docs: 'docs',
             actions: 'actions'
@@ -3951,7 +3903,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/program_container/program_container.js")
-},{"STATE":1,"actions":6,"console_history":7,"docs_window":8,"graph_viewer":12,"net":1,"tabbed_editor":19}],17:[function(require,module,exports){
+},{"STATE":1,"actions":5,"console_history":6,"docs_window":7,"graph_viewer":11,"net":1,"tabbed_editor":18}],16:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -4311,7 +4263,7 @@ async function quick_actions (opts, invite) {
   }
 
   function create_action (name, info, run) {
-    return { name, info, icon: 'action', status: { hidden: true }, steps: [], run }
+    return { name, info, icon: 'action', status: {}, steps: [], run }
   }
 
   function register_actions () {
@@ -4650,7 +4602,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/quick_actions/quick_actions.js")
-},{"DOCS":1,"STATE":1,"net":1}],18:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"net":1}],17:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -4695,7 +4647,7 @@ async function steps_wizard (opts, invite) {
     name: 'Select Step',
     info: 'Open the selected action step.',
     icon: 'step',
-    status: { hidden: true },
+    status: {},
     steps: [],
     run: select_step
   }
@@ -4859,7 +4811,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/steps_wizard/steps_wizard.js")
-},{"DOCS":1,"STATE":1,"net":1}],19:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"net":1}],18:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -5270,7 +5222,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/tabbed_editor/tabbed_editor.js")
-},{"STATE":1,"net":1}],20:[function(require,module,exports){
+},{"STATE":1,"net":1}],19:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -5308,7 +5260,6 @@ async function component (opts, invite) {
   let current_collapse_data = null
   let tab_group_expanded = false
   let tile_is_focused = false
-  let docs_action_id = 0
   const default_tabs = {}
   const link_tabs = {}
   const variable_tabs = {}
@@ -5322,7 +5273,17 @@ async function component (opts, invite) {
   const docs_actions = actions_file.raw
     ? (typeof actions_file.raw === 'string' ? JSON.parse(actions_file.raw) : actions_file.raw)
     : []
-  docs.register_actions(docs_actions)
+  const jump_action = {
+    name: 'Jump to Tab',
+    info: 'Open the chosen tab.',
+    icon: 'tab',
+    status: {},
+    steps: [
+      { name: 'Choose Tab', type: 'mandatory', is_completed: false, component: 'form_input', status: 'default', data: '' }
+    ],
+    run: on_tab_name_click
+  }
+  docs.register_actions(docs_actions.map(bind_action).concat(jump_action))
 
   await sdb.watch(onbatch)
   io.on = {
@@ -5770,48 +5731,43 @@ async function component (opts, invite) {
 
     name_el.draggable = false
 
-    const action_id = ++docs_action_id
-    const open_action = create_action('Open Tab ' + action_id, 'Open the ' + name + ' tab.', 'tab', on_tab_name_click)
-    const close_action = create_action('Close Tab ' + action_id, 'Close the ' + name + ' tab.', 'close', on_tab_close_click)
-    on_name_click.info = open_action.info
-    on_name_click.opts = { state: { action: open_action.name } }
-    on_close_click.info = close_action.info
-    on_close_click.opts = { state: { action: close_action.name } }
+    on_name_click.info = 'Open the ' + name + ' tab.'
+    on_name_click.opts = { state: { id } }
+    on_close_click.info = 'Close the ' + name + ' tab.'
+    on_close_click.opts = { state: { id } }
     name_el.onclick = docs.wrap_isolated(on_name_click)
     close_btn.onclick = docs.wrap_isolated(on_close_click)
-    variable_tabs[id] = { el, name, actions: [open_action, close_action] }
-    register_actions()
+    variable_tabs[id] = { el, name }
 
-    function on_name_click (event, $) { $($.state.action) }
+    function on_name_click (event, $) { $('Jump to Tab', $.state.id) }
     function on_close_click (event, $) {
       event.stopPropagation()
-      $($.state.action)
-    }
-    function on_tab_name_click () {
-      const data = { type: 'tab', sid: opts.sid }
-      _.up('ui_focus', {}, data)
-      _.up('tab_name_clicked', {}, { id, name })
-    }
-    function on_tab_close_click () {
-      el.remove()
-      delete variable_tabs[id]
-      register_actions()
-      const data = { type: 'tab', sid: opts.sid }
-      _.up('ui_focus', {}, data)
-      _.up('tab_close_clicked', {}, { id, name })
-      sync_tab_count()
+      $('Close Tab', $.state.id)
     }
     entries.appendChild(el)
     sync_separators()
   }
 
-  function create_action (name, info, icon, run) {
-    return { name, info, icon, status: { hidden: true }, steps: [], run }
+  function on_tab_name_click (id) {
+    if (!variable_tabs[id]) return console.error('tabs: unknown tab', id)
+    const { name } = variable_tabs[id]
+    const data = { type: 'tab', sid: opts.sid }
+    _.up('ui_focus', {}, data)
+    _.up('tab_name_clicked', {}, { id, name })
+  }
+  function on_tab_close_click (id) {
+    if (!variable_tabs[id]) return console.error('tabs: unknown tab', id)
+    const { el, name } = variable_tabs[id]
+    el.remove()
+    delete variable_tabs[id]
+    const data = { type: 'tab', sid: opts.sid }
+    _.up('ui_focus', {}, data)
+    _.up('tab_close_clicked', {}, { id, name })
+    sync_tab_count()
   }
 
-  function register_actions () {
-    const tab_actions = Object.values(variable_tabs).flatMap(tab => tab.actions)
-    docs.register_actions(docs_actions.concat(tab_actions))
+  function bind_action (action) {
+    return action.name === 'Close Tab' ? { ...action, run: on_tab_close_click } : action
   }
 
   function create_separator () {
@@ -6021,7 +5977,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/tabs/tabs.js")
-},{"DOCS":1,"STATE":1,"net":1}],21:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"net":1}],20:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const state_db = STATE(__filename)
@@ -6066,7 +6022,7 @@ async function tabsbar (opts, invite) {
     name: 'Focus Wizard Hat',
     info: 'Focus the wizard hat.',
     icon: 'hat',
-    status: { hidden: true },
+    status: {},
     steps: [],
     run: focus_wizard_hat
   }
@@ -6479,7 +6435,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/tabsbar/tabsbar.js")
-},{"DOCS":1,"STATE":1,"net":1,"tabs":20,"task_manager":22}],22:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"net":1,"tabs":19,"task_manager":21}],21:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -6512,7 +6468,7 @@ async function task_manager (opts, invite) {
     name: 'Focus Task Manager',
     info: 'Focus the task manager.',
     icon: 'tasks',
-    status: { hidden: true },
+    status: {},
     steps: [],
     run: focus_task_manager
   }
@@ -6543,7 +6499,7 @@ async function task_manager (opts, invite) {
 
   function io_up () {
     return function onmessage (msg) {
-      const handler = on_message[msg.type] || onmessage_fail
+      const handler = on_message[msg.type] || fail
       handler(msg)
     }
   }
@@ -6673,7 +6629,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/task_manager/task_manager.js")
-},{"DOCS":1,"STATE":1,"net":1}],23:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"net":1}],22:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -6964,7 +6920,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/taskbar/taskbar.js")
-},{"STATE":1,"action_bar":4,"action_executor":5,"net":1,"tabsbar":21}],24:[function(require,module,exports){
+},{"STATE":1,"action_bar":3,"action_executor":4,"net":1,"tabsbar":20}],23:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -10099,7 +10055,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/graph-explorer/lib/graph_explorer.js")
-},{"./net_helper":25,"STATE":1}],25:[function(require,module,exports){
+},{"./net_helper":24,"STATE":1}],24:[function(require,module,exports){
 (function (__filename){(function (){
 module.exports = net
 
@@ -10156,10 +10112,10 @@ function net(id) {
 }
 
 }).call(this)}).call(this,"/node_modules/graph-explorer/lib/net_helper/net_helper.js")
-},{}],26:[function(require,module,exports){
+},{}],25:[function(require,module,exports){
 module.exports = require('ui_gallery')
 
-},{"ui_gallery":33}],27:[function(require,module,exports){
+},{"ui_gallery":32}],26:[function(require,module,exports){
 module.exports = { resource }
 
 function resource (timeout = 1000) {
@@ -10185,7 +10141,7 @@ function resource (timeout = 1000) {
   }
 }
 
-},{}],28:[function(require,module,exports){
+},{}],27:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -10467,7 +10423,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/src/node_modules/menu/menu.js")
-},{"STATE":1}],29:[function(require,module,exports){
+},{"STATE":1}],28:[function(require,module,exports){
 (function (__filename){(function (){
 module.exports = net
 
@@ -10526,7 +10482,7 @@ function net (id) {
 }
 
 }).call(this)}).call(this,"/src/node_modules/net_helper/net_helper.js")
-},{}],30:[function(require,module,exports){
+},{}],29:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -10969,7 +10925,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/src/node_modules/quick_editor/quick_editor.js")
-},{"STATE":1,"helpers":27}],31:[function(require,module,exports){
+},{"STATE":1,"helpers":26}],30:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -11322,7 +11278,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/src/node_modules/tab_group/tab_group.js")
-},{"STATE":1,"action_bar":4,"action_executor":5,"net_helper":29,"program_container":16,"tabs":20}],32:[function(require,module,exports){
+},{"STATE":1,"action_bar":3,"action_executor":4,"net_helper":28,"program_container":15,"tabs":19}],31:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -12000,7 +11956,7 @@ function fallback_module() {
 }
 
 }).call(this)}).call(this,"/src/node_modules/tile_manager/tile_manager.js")
-},{"STATE":1,"devkit":2,"net_helper":29,"tab_group":31}],33:[function(require,module,exports){
+},{"STATE":1,"devkit":2,"net_helper":28,"tab_group":30}],32:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -12566,6 +12522,7 @@ function fallback_module () {
       style: 'style',
       commands: 'commands',
       icons: 'icons',
+      flags: 'flags',
       scroll: 'scroll',
       docs: 'docs',
       actions: 'actions'
@@ -12835,7 +12792,7 @@ function handle_admin_message (msg) {
 }
 
 }).call(this)}).call(this,"/src/node_modules/ui_gallery/index.js")
-},{"DOCS":1,"STATE":1,"action_bar":4,"action_executor":5,"actions":6,"console_history":7,"devkit":2,"graph_viewer":12,"helpers":27,"menu":28,"net_helper":29,"program_container":16,"quick_actions":17,"quick_editor":30,"steps_wizard":18,"tabbed_editor":19,"tabs":20,"tabsbar":21,"task_manager":22,"taskbar":23,"tile_manager":32}],34:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"action_bar":3,"action_executor":4,"actions":5,"console_history":6,"devkit":2,"graph_viewer":11,"helpers":26,"menu":27,"net_helper":28,"program_container":15,"quick_actions":16,"quick_editor":29,"steps_wizard":17,"tabbed_editor":18,"tabs":19,"tabsbar":20,"task_manager":21,"taskbar":22,"tile_manager":31}],33:[function(require,module,exports){
 const ui_gallery = require('../src/index')
 config().then(boot_default_page)
 
@@ -12856,4 +12813,4 @@ async function boot_default_page () {
   document.body.append(await ui_gallery())
 }
 
-},{"../src/index":26}]},{},[34]);
+},{"../src/index":25}]},{},[33]);
