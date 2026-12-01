@@ -15,8 +15,8 @@
   "type": "commonjs",
   "main": "src/index.js",
   "scripts": {
-    "start": "budo web/page.js:bundle.js --dir . --live --open -- -i STATE -i DOCS",
-    "build": "browserify web/page.js -i STATE -i DOCS -o bundle.js",
+    "start": "NODE_PATH=$PWD/node_modules/devkit/lib/node_modules budo web/page.js:bundle.js --dir . --live --open -- -i STATE -i DOCS",
+    "build": "NODE_PATH=$PWD/node_modules/devkit/lib/node_modules browserify web/page.js -i STATE -i DOCS -o bundle.js",
     "lint": "standardx --fix",
     "test": "vitest run"
   },
