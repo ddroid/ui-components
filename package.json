@@ -45,6 +45,6 @@
   },
   "dependencies": {
     "devkit": "github:ddroid/devkit#c2eee3c8f5beec2b73c71716980860e4f3eff2a9",
-    "graph-explorer": "github:ddroid/graph-explorer#9373079f78ab5c56ac7e02a9e2d234f5de8ff631"
+    "graph-explorer": "github:ddroid/graph-explorer#32a517c32749ed7eb63aebc385b2cf05089575a0"
   }
 }
