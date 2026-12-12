@@ -42,20 +42,21 @@ async function devkit (opts, invite) {
 
   let program_container_el = null
   let taskbar_el = null
-  const program_container_queue = []
   io.on = {
     up: io_up(),
     program_container: io_program_container(),
     taskbar: io_taskbar()
   }
+  // invites before io.accept: net holds what is sent to a child until the child accepts
+  const taskbar_invite = io.invite('taskbar', { up: id })
+  const program_container_invite = io.invite('program_container', { up: id })
   if (invite) io.accept(invite)
 
-  taskbar_el = await taskbar({ ...subs[1] }, io.invite('taskbar', { up: id }))
+  taskbar_el = await taskbar({ ...subs[1] }, taskbar_invite)
   taskbar_el.classList.add('taskbar')
   taskbar_slot.replaceWith(taskbar_el)
 
-  program_container_el = await program_container({ ...subs[0] }, io.invite('program_container', { up: id }))
-  program_container_queue.splice(0).forEach(send_program_container)
+  program_container_el = await program_container({ ...subs[0] }, program_container_invite)
   program_container_el.classList.add('program-container')
   program_container_slot.replaceWith(program_container_el)
 
@@ -86,6 +87,7 @@ async function devkit (opts, invite) {
     return function onmessage_from_root (msg) {
       const action_handlers = {
         update_actions_for_app: root_update_actions_for_app,
+        state_entries: send_program_container,
         update_quick_actions_for_app: root_forward_taskbar,
         update_steps_wizard_for_app: root_forward_taskbar,
         tile_focus_changed: root_forward_taskbar,
@@ -120,7 +122,10 @@ async function devkit (opts, invite) {
         ui_focus: program_container_forward_ui_focus,
         set_doc_display_handler: program_container_forward_up,
         action_auto_completed: program_container_forward_up,
-        action_complete: program_container_forward_up
+        action_complete: program_container_forward_up,
+        admin_put: program_container_forward_up,
+        admin_register_dataset: program_container_forward_up,
+        admin_switch_dataset: program_container_forward_up
       }
       const handler = action_handlers[msg.type] || program_container_forward_taskbar
       handler(msg)
@@ -153,9 +158,7 @@ async function devkit (opts, invite) {
     }
   }
 
-  // messages for program_container wait in the queue until it has accepted its invite
   function send_program_container (msg) {
-    if (!_.program_container) return program_container_queue.push(msg)
     _.program_container(msg.type, msg.head ? { cause: msg.head } : {}, msg.data)
   }
 }
@@ -343,18 +346,6 @@ async function action_bar (opts, invite) {
 
   let selected_action = null
 
-  io.on = {
-    up: io_up(),
-    quick_actions: io_quick_actions()
-  }
-  if (invite) io.accept(invite)
-
-  history_icon.innerHTML = console_icon
-  on_history_click.info = history_action.info
-  history_icon.onclick = docs.wrap_isolated(on_history_click)
-  const element = await quick_actions({ ...subs[0] }, io.invite('quick_actions', { up: id }))
-  quick_placeholder.replaceWith(element)
-
   const parent_handler = {
     load_actions,
     selected_action: parent_selected_action,
@@ -366,6 +357,19 @@ async function action_bar (opts, invite) {
     action_submitted: parent__action_submitted,
     clean_up: parent__clean_up
   }
+  io.on = {
+    up: io_up(),
+    quick_actions: io_quick_actions()
+  }
+  // invites before io.accept: net holds what is sent to a child until the child accepts
+  const quick_actions_invite = io.invite('quick_actions', { up: id })
+  if (invite) io.accept(invite)
+
+  history_icon.innerHTML = console_icon
+  on_history_click.info = history_action.info
+  history_icon.onclick = docs.wrap_isolated(on_history_click)
+  const element = await quick_actions({ ...subs[0] }, quick_actions_invite)
+  quick_placeholder.replaceWith(element)
 
   return el
 
@@ -639,40 +643,6 @@ async function action_executor (opts, invite) {
   let all_data = null
   let selected_action = null
 
-  io.on = {
-    up: io_up(),
-    program: io_program(),
-    steps_wizard: io_steps_wizard()
-  }
-
-  // dynamic form input component SIDs
-  for (const [component_name] of Object.entries(component_modules)) {
-    // const final_index = index + 2
-    io.on[component_name] = io_form_input(component_name)
-  }
-  if (invite) io.accept(invite)
-
-  const program_el = await program({ ...subs[0] }, io.invite('program', { up: id }))
-  program_el.classList.add('program-bar', 'hide')
-  program_placeholder.replaceWith(program_el)
-
-  const steps_wizard_el = await steps_wizard({ ...subs[1] }, io.invite('steps_wizard', { up: id }))
-  steps_wizard_el.classList.add('steps-wizard-bar', 'hide')
-  steps_wizard_placeholder.replaceWith(steps_wizard_el)
-
-  const form_input_elements = {}
-
-  for (const [index, [component_name, component_fn]] of Object.entries(component_modules).entries()) {
-    const final_index = index + 2
-    const sub_entry = subs[final_index] || { sid: opts.sid }
-    const element = await component_fn({ ...sub_entry }, io.invite(component_name, { up: id }))
-    element.classList.add('form-inputs', 'hide')
-    form_input_elements[component_name] = element
-    form_input_placeholder.parentNode.insertBefore(element, form_input_placeholder)
-  }
-
-  form_input_placeholder.remove()
-
   const parent_handler = {
     update_steps_wizard_for_app,
     load_actions,
@@ -684,6 +654,44 @@ async function action_executor (opts, invite) {
     selected_action: parent_selected_action,
     clean_up
   }
+  io.on = {
+    up: io_up(),
+    program: io_program(),
+    steps_wizard: io_steps_wizard()
+  }
+
+  // dynamic form input component SIDs
+  for (const [component_name] of Object.entries(component_modules)) {
+    // const final_index = index + 2
+    io.on[component_name] = io_form_input(component_name)
+  }
+  // invites before io.accept: net holds what is sent to a child until the child accepts
+  const program_invite = io.invite('program', { up: id })
+  const steps_wizard_invite = io.invite('steps_wizard', { up: id })
+  const form_input_invites = {}
+  for (const [component_name] of Object.entries(component_modules)) form_input_invites[component_name] = io.invite(component_name, { up: id })
+  if (invite) io.accept(invite)
+
+  const program_el = await program({ ...subs[0] }, program_invite)
+  program_el.classList.add('program-bar', 'hide')
+  program_placeholder.replaceWith(program_el)
+
+  const steps_wizard_el = await steps_wizard({ ...subs[1] }, steps_wizard_invite)
+  steps_wizard_el.classList.add('steps-wizard-bar', 'hide')
+  steps_wizard_placeholder.replaceWith(steps_wizard_el)
+
+  const form_input_elements = {}
+
+  for (const [index, [component_name, component_fn]] of Object.entries(component_modules).entries()) {
+    const final_index = index + 2
+    const sub_entry = subs[final_index] || { sid: opts.sid }
+    const element = await component_fn({ ...sub_entry }, form_input_invites[component_name])
+    element.classList.add('form-inputs', 'hide')
+    form_input_elements[component_name] = element
+    form_input_placeholder.parentNode.insertBefore(element, form_input_placeholder)
+  }
+
+  form_input_placeholder.remove()
 
   return el
 
@@ -2391,6 +2399,10 @@ async function form_input (opts, invite) {
   let input_accessible = true
 
   const { io, _ } = net(id)
+  const parent_handler = {
+    step_data,
+    reset_data
+  }
   io.on = {
     up: io_up()
   }
@@ -2433,10 +2445,6 @@ async function form_input (opts, invite) {
   }
 
   await sdb.watch(onbatch)
-  const parent_handler = {
-    step_data,
-    reset_data
-  }
 
   return el
 
@@ -2755,6 +2763,7 @@ const statedb = STATE(__filename)
 const { get } = statedb(fallback_module)
 const net = require('net')
 const graph_explorer = require('graph-explorer')
+const state_graph = require('graph-explorer/lib/state_graph')
 const graphdb = require('./graphdb')
 
 module.exports = graph_viewer
@@ -2765,6 +2774,7 @@ async function graph_viewer (opts, invite) {
 
   let db = null
   let latest_entries = null
+  let state_root = null
   let graph_explorer_connected = false
 
   // Protocol
@@ -2773,6 +2783,8 @@ async function graph_viewer (opts, invite) {
     up: io_up(),
     graph_explorer: io_graph_explorer()
   }
+  // invites before io.accept: net holds what is sent to a child until the child accepts
+  const graph_explorer_invite = io.invite('graph_explorer', { storage: id })
   if (invite) io.accept(invite)
 
   const on = {
@@ -2788,7 +2800,7 @@ async function graph_viewer (opts, invite) {
 
   const subs = await sdb.watch(onbatch)
 
-  const explorer_el = await graph_explorer(subs[0], io.invite('graph_explorer', { storage: id }))
+  const explorer_el = await graph_explorer(subs[0], graph_explorer_invite)
   graph_explorer_connected = true
   if (latest_entries) _.graph_explorer('db_initialized', {}, { entries: latest_entries })
   shadow.append(explorer_el)
@@ -2798,6 +2810,7 @@ async function graph_viewer (opts, invite) {
   function io_up () {
     const parent_handlers = {
       execute_step: parent_execute_step,
+      state_entries: parent_state_entries,
       set_mode: parent_forward_to_graph_explorer,
       set_search_query: parent_forward_to_graph_explorer,
       select_nodes: parent_forward_to_graph_explorer,
@@ -2824,6 +2837,35 @@ async function graph_viewer (opts, invite) {
       const data = command.data !== undefined ? command.data : {}
       _.graph_explorer(command.type, refs, data)
     }
+  }
+
+  // the page's STATE entries replace entries.json, state_graph puts the root under '/' and datasets and files under each node
+  // the first STATE snapshot initializes graph-explorer, later ones only send what changed so it patches the view in place
+  function parent_state_entries (msg) {
+    const { root, entries } = msg.data
+    const graph = state_graph({ root, entries })
+    const prev_entries = state_root ? latest_entries : null
+    state_root = root
+    db = graphdb(graph)
+    latest_entries = graph
+    if (!prev_entries) return _.graph_explorer('db_initialized', msg.head ? { cause: msg.head } : {}, { entries: graph })
+    const { updated, added, removed } = diff_entries(prev_entries, graph)
+    if (!updated.length && !added.length && !removed.length) return
+    _.graph_explorer('db_entries_updated', msg.head ? { cause: msg.head } : {}, { updated, added, removed })
+  }
+
+  function diff_entries (prev_entries, next_entries) {
+    const updated = []
+    const added = []
+    const removed = []
+    for (const key of Object.keys(next_entries)) {
+      if (!(key in prev_entries)) added.push(key)
+      else if (JSON.stringify(prev_entries[key]) !== JSON.stringify(next_entries[key])) updated.push(key)
+    }
+    for (const key of Object.keys(prev_entries)) {
+      if (!(key in next_entries)) removed.push(key)
+    }
+    return { updated, added, removed }
   }
 
   function parent_forward_to_graph_explorer (msg) {
@@ -2860,6 +2902,7 @@ async function graph_viewer (opts, invite) {
   function inject ({ data }) { sheet.replaceSync(data.join('\n')) }
 
   function on_entries ({ data }) {
+    if (state_root) return
     if (!data || !data[0]) {
       console.error('Entries data is missing or empty.')
       latest_entries = {}
@@ -2891,7 +2934,7 @@ async function graph_viewer (opts, invite) {
   // ---------------------------------------------------------
 
   function io_graph_explorer () {
-    return function graph_explorer_protocol(msg) {
+    return function graph_explorer_protocol (msg) {
       const { type } = msg
       const db_handler = {
         db_get: params => db.get(params.path),
@@ -2905,7 +2948,17 @@ async function graph_viewer (opts, invite) {
       if (type.startsWith('db_')) {
         handle_db_request(msg)
       } else {
-        _.up(msg.type, msg.head ? { cause: msg.head } : {}, msg.data)
+        const data = type === 'admin_register_dataset' ? map_dataset_root(msg.data) : msg.data
+        _.up(msg.type, msg.head ? { cause: msg.head } : {}, data)
+      }
+
+      function map_dataset_root (data) {
+        if (!state_root || !data || !data.dataset || !data.dataset['/']) return data
+        const dataset = {}
+        for (const [path, files] of Object.entries(data.dataset)) {
+          dataset[path === '/' ? state_root : path] = files
+        }
+        return { ...data, dataset }
       }
 
       function handle_db_request ({ head, type, data }) {
@@ -2926,6 +2979,9 @@ function fallback_module () {
   return {
     _: {
       'graph-explorer': {
+        $: ''
+      },
+      'graph-explorer/lib/state_graph': {
         $: ''
       },
       './graphdb': {
@@ -2953,6 +3009,9 @@ function fallback_module () {
             undo: 'undo',
             docs: 'docs'
           }
+        },
+        'graph-explorer/lib/state_graph': {
+          $: ''
         },
         './graphdb': {
           $: ''
@@ -3029,7 +3088,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/node_modules/devkit/lib/node_modules/graph_viewer/graph_viewer.js")
-},{"./graphdb":12,"STATE":1,"graph-explorer":23,"net":1}],12:[function(require,module,exports){
+},{"./graphdb":12,"STATE":1,"graph-explorer":23,"graph-explorer/lib/state_graph":25,"net":1}],12:[function(require,module,exports){
 module.exports = graphdb
 
 function graphdb (entries) {
@@ -3302,6 +3361,10 @@ async function program (opts, invite) {
   }
 
   const { io } = net(id)
+  const parent_handler = {
+    display_result,
+    update_data
+  }
   io.on = {
     up: io_up()
   }
@@ -3313,11 +3376,6 @@ async function program (opts, invite) {
   shadow.adoptedStyleSheets = [sheet]
 
   await sdb.watch(onbatch)
-
-  const parent_handler = {
-    display_result,
-    update_data
-  }
 
   return el
 
@@ -3455,26 +3513,32 @@ async function program_container (opts, invite) {
     graph_explorer: io_graph_explorer(),
     docs_window: io_docs_window()
   }
+  // invites before io.accept: net holds what is sent to a child until the child accepts
+  const actions_invite = io.invite('actions', { up: id })
+  const tabbed_editor_invite = io.invite('tabbed_editor', { up: id })
+  const docs_window_invite = io.invite('docs_window', { up: id })
+  const graph_explorer_invite = io.invite('graph_explorer', { up: id })
+  const console_history_invite = io.invite('console_history', { up: id })
   if (invite) io.accept(invite)
 
-  actions_el = await actions({ ...subs[1] }, io.invite('actions', { up: id }))
+  actions_el = await actions({ ...subs[1] }, actions_invite)
   actions_el.classList.add('actions')
   actions_placeholder.replaceWith(actions_el)
 
-  tabbed_editor_el = await tabbed_editor({ ...subs[2] }, io.invite('tabbed_editor', { up: id }))
+  tabbed_editor_el = await tabbed_editor({ ...subs[2] }, tabbed_editor_invite)
   tabbed_editor_el.classList.add('tabbed-editor')
   tabbed_editor_placeholder.replaceWith(tabbed_editor_el)
 
-  docs_window_el = await docs_window({ ...subs[4] }, io.invite('docs_window', { up: id }))
+  docs_window_el = await docs_window({ ...subs[4] }, docs_window_invite)
   docs_window_el.classList.add('docs-window')
   docs_window_el.classList.add('hide')
   docs_window_placeholder.replaceWith(docs_window_el)
 
-  graph_explorer_el = await graph_viewer({ ...subs[3] }, io.invite('graph_explorer', { up: id }))
+  graph_explorer_el = await graph_viewer({ ...subs[3] }, graph_explorer_invite)
   graph_explorer_el.classList.add('graph-explorer')
   graph_explorer_placeholder.replaceWith(graph_explorer_el)
 
-  console_history_el = await console_history({ ...subs[0] }, io.invite('console_history', { up: id }))
+  console_history_el = await console_history({ ...subs[0] }, console_history_invite)
   console_history_el.classList.add('console-history')
   console_placeholder.replaceWith(console_history_el)
   let console_view = false
@@ -3668,6 +3732,7 @@ async function program_container (opts, invite) {
         tab_close_clicked: onmessage_tab_close_clicked,
         switch_tab: onmessage_switch_tab,
         entry_toggled: onmessage_entry_toggled,
+        state_entries: onmessage_state_entries,
         execute_step: onmessage_execute_step,
         display_doc: onmessage_display_doc,
         load_actions: onmessage_send_actions,
@@ -3685,6 +3750,7 @@ async function program_container (opts, invite) {
         _.console_history('record_closed_tab', msg.head ? { cause: msg.head } : {}, msg.data)
       }
       function onmessage_entry_toggled (msg) { _.graph_explorer(msg.type, msg.head ? { cause: msg.head } : {}, msg.data) }
+      function onmessage_state_entries (msg) { _.graph_explorer(msg.type, msg.head ? { cause: msg.head } : {}, msg.data) }
       function onmessage_execute_step (msg) {
         if (!msg.data || !Array.isArray(msg.data.commands) || msg.data.commands.length === 0) return
         set_panel_visibility(graph_explorer_el, true)
@@ -4903,9 +4969,8 @@ async function tabbed_editor (opts, invite) {
   }
 
   function create_editor (tab_data) {
-    const parsed_data = JSON.parse(tab_data[0])
-    const file_content = files[parsed_data.id] || ''
-    // console.log('Creating editor for:', parsed_data)
+    const file_content = files[tab_data.id] || ''
+    // console.log('Creating editor for:', tab_data)
 
     editor_content.replaceChildren()
 
@@ -4913,13 +4978,13 @@ async function tabbed_editor (opts, invite) {
     <div class="code-editor">
     <div class="editor-wrapper">
       <div class="line-numbers"></div>
-      <textarea class="code-area" placeholder="Start editing ${parsed_data.name || parsed_data.id}...">${file_content}</textarea>
+      <textarea class="code-area" placeholder="Start editing ${tab_data.name || tab_data.id}...">${file_content}</textarea>
     </div>
     </div>`
     const editor = editor_content.querySelector('.code-editor')
     const line_numbers = editor_content.querySelector('.line-numbers')
     const code_area = editor_content.querySelector('.code-area')
-    current_editor = { editor, code_area, line_numbers, tab_data: parsed_data }
+    current_editor = { editor, code_area, line_numbers, tab_data }
 
     code_area.oninput = handle_code_input
     code_area.onscroll = handle_code_scroll
@@ -4980,8 +5045,10 @@ async function tabbed_editor (opts, invite) {
   function onfiles (data) { files = data[0] }
 
   function onactivetab (data) {
-    if (data.id !== active_tab) {
-      switch_to_tab(data)
+    const tab_data = typeof data[0] === 'string' ? JSON.parse(data[0]) : data[0]
+    if (!tab_data) return
+    if (tab_data.id !== active_tab) {
+      switch_to_tab(tab_data)
     }
   }
 
@@ -5397,7 +5464,7 @@ async function component (opts, invite) {
     default_tabs[tab_id] = { el, name_el, close_btn, name, program }
     if (active) active.classList.remove('active')
     active = el
-    name_el.onclick = switch_active
+    el.onclick = switch_active
     close_btn.onclick = close_tab
     entries.appendChild(el)
     console.error('tabs: default tab added', tab_id)
@@ -5735,7 +5802,7 @@ async function component (opts, invite) {
     on_name_click.opts = { state: { id } }
     on_close_click.info = 'Close the ' + name + ' tab.'
     on_close_click.opts = { state: { id } }
-    name_el.onclick = docs.wrap_isolated(on_name_click)
+    el.onclick = docs.wrap_isolated(on_name_click)
     close_btn.onclick = docs.wrap_isolated(on_close_click)
     variable_tabs[id] = { el, name }
 
@@ -6034,6 +6101,9 @@ async function tabsbar (opts, invite) {
     tabs: io_tabs(),
     task_manager: io_task_manager()
   }
+  // invites before io.accept: net holds what is sent to a child until the child accepts
+  const tabs_invite = io.invite('tabs', { up: id })
+  const task_manager_invite = io.invite('task_manager', { up: id })
   if (invite) {
     io.accept(invite)
     const data = {
@@ -6084,11 +6154,11 @@ async function tabsbar (opts, invite) {
       _.task_manager('docs_toggle', {}, { active: docs_toggle_active })
     }
   }
-  const tabs = await tabs_component({ ...subs[0] }, io.invite('tabs', { up: id }))
+  const tabs = await tabs_component({ ...subs[0] }, tabs_invite)
   tabs.classList.add('tabs-bar')
   shadow.querySelector('tabs').replaceWith(tabs)
 
-  const task_mgr = await task_manager({ ...subs[1] }, io.invite('task_manager', { up: id }))
+  const task_mgr = await task_manager({ ...subs[1] }, task_manager_invite)
   task_mgr.classList.add('bar-btn')
   shadow.querySelector('task-manager').replaceWith(task_mgr)
 
@@ -6690,17 +6760,21 @@ async function taskbar (opts, invite) {
     action_executor: io_action_executor(),
     tabsbar: io_tabsbar()
   }
+  // invites before io.accept: net holds what is sent to a child until the child accepts
+  const action_bar_invite = io.invite('action_bar', { up: id })
+  const action_executor_invite = io.invite('action_executor', { up: id })
+  const tabsbar_invite = io.invite('tabsbar', { up: id })
   if (invite) io.accept(invite)
 
-  const action_bar_el = await action_bar({ ...subs[0] }, io.invite('action_bar', { up: id }))
+  const action_bar_el = await action_bar({ ...subs[0] }, action_bar_invite)
   action_bar_el.classList.add('replaced-action-bar')
   action_bar_slot.replaceWith(action_bar_el)
 
-  const action_executor_el = await action_executor({ ...subs[1] }, io.invite('action_executor', { up: id }))
+  const action_executor_el = await action_executor({ ...subs[1] }, action_executor_invite)
   action_executor_el.classList.add('replaced-action-executor')
   action_executor_slot.replaceWith(action_executor_el)
 
-  const tabsbar_el = await tabsbar({ ...subs[2] }, io.invite('tabsbar', { up: id }))
+  const tabsbar_el = await tabsbar({ ...subs[2] }, tabsbar_invite)
   tabsbar_el.classList.add('replaced-tabsbar')
   tabsbar_slot.replaceWith(tabsbar_el)
 
@@ -6948,6 +7022,7 @@ async function graph_explorer (opts, invite) {
   let search_state_instances = {}
   let search_entry_states = {} // Holds expansion state for search mode interactions separately
   let view = [] // A flat array representing the visible nodes in the graph.
+  let patch_queue = Promise.resolve()
   let mode // Current mode of the graph explorer, can be set to 'default', 'menubar' or 'search'. Its value should be set by the `mode` file in the drive.
   let previous_mode
   let search_query = ''
@@ -7056,7 +7131,8 @@ async function graph_explorer (opts, invite) {
       set_flag: handle_set_flag,
       scroll_to_node: handle_scroll_to_node,
       db_response: handle_db_response,
-      db_initialized: handle_db_initialized
+      db_initialized: handle_db_initialized,
+      db_entries_updated: handle_db_entries_updated
     }
 
     const handler = on_message_types[type]
@@ -7190,6 +7266,459 @@ async function graph_explorer (opts, invite) {
       if (container) container.replaceChildren()
     }
   }
+
+  function handle_db_entries_updated (data) {
+    patch_queue = patch_queue
+      .then(() => apply_db_entries_updated(data))
+      .catch(err => console.error('[graph_explorer] Failed to patch view:', err))
+    return patch_queue
+  }
+
+  async function apply_db_entries_updated (data = {}) {
+    const updated = Array.isArray(data.updated) ? data.updated : []
+    const added = Array.isArray(data.added) ? data.added : []
+    const removed = Array.isArray(data.removed) ? data.removed : []
+    if (!updated.length && !added.length && !removed.length) return
+
+    if (mode === 'search' && search_query) {
+      await perform_search(search_query)
+      return
+    }
+
+    if (view.length === 0) {
+      await handle_db_initialized()
+      return
+    }
+
+    const removed_set = new Set(removed)
+    if (removed_set.has('/')) {
+      view = []
+      start_index = 0
+      end_index = 0
+      if (container) container.replaceChildren()
+      return
+    }
+
+    const old_dups = snapshot_duplicates()
+    const affected_base_paths = new Set(updated)
+    const visible_base_paths = new Set(view.map(n => n.base_path))
+
+    for (const node of view) {
+      if (removed_set.has(node.base_path) && node.parent_base_path) {
+        affected_base_paths.add(node.parent_base_path)
+      }
+      if (node.entry) {
+        if (Array.isArray(node.entry.subs) && node.entry.subs.some(p => removed_set.has(p))) {
+          affected_base_paths.add(node.base_path)
+        }
+        if (Array.isArray(node.entry.hubs) && node.entry.hubs.some(p => removed_set.has(p))) {
+          affected_base_paths.add(node.base_path)
+        }
+      }
+    }
+
+    for (const added_path of added) {
+      if (visible_base_paths.has(added_path)) affected_base_paths.add(added_path)
+      const added_entry = await db.get(added_path)
+      if (!added_entry) continue
+      if (Array.isArray(added_entry.hubs)) {
+        for (const hub_path of added_entry.hubs) {
+          if (visible_base_paths.has(hub_path)) affected_base_paths.add(hub_path)
+        }
+      }
+      if (Array.isArray(added_entry.subs)) {
+        for (const sub_path of added_entry.subs) {
+          if (visible_base_paths.has(sub_path)) affected_base_paths.add(sub_path)
+        }
+      }
+    }
+
+    if (removed_set.size > 0) {
+      cleanup_removed_from_state(removed_set)
+      remove_deleted_from_view(removed_set)
+    }
+
+    const target_instances = view
+      .filter(n => affected_base_paths.has(n.base_path) && !removed_set.has(n.base_path))
+      .sort((a, b) => a.depth - b.depth)
+      .map(n => n.instance_path)
+
+    const fetched_entries = new Map()
+    for (const target_instance_path of target_instances) {
+      const idx = view.findIndex(n => n.instance_path === target_instance_path)
+      if (idx === -1) continue
+      const node = view[idx]
+
+      let fresh_entry
+      if (fetched_entries.has(node.base_path)) {
+        fresh_entry = fetched_entries.get(node.base_path)
+      } else {
+        fresh_entry = await db.get(node.base_path)
+        fetched_entries.set(node.base_path, fresh_entry)
+      }
+
+      if (!fresh_entry) {
+        const [r_start, r_end] = get_subtree_range(idx)
+        splice_view_and_dom(r_start, r_end, [])
+        continue
+      }
+
+      await patch_node_instance(target_instance_path, fresh_entry)
+    }
+
+    collect_all_duplicate_entries()
+    rerender_changed_duplicates(old_dups)
+  }
+
+  function has_removed_segment (instance_path, removed_set) {
+    return instance_path.split('|').some(seg => seg && removed_set.has(seg))
+  }
+
+  function cleanup_removed_from_state (removed_set) {
+    for (const key of Object.keys(instance_states)) {
+      if (has_removed_segment(key, removed_set)) delete instance_states[key]
+    }
+    for (const key of Object.keys(search_entry_states)) {
+      if (has_removed_segment(key, removed_set)) delete search_entry_states[key]
+    }
+    selected_instance_paths = selected_instance_paths.filter(p => !has_removed_segment(p, removed_set))
+    confirmed_instance_paths = confirmed_instance_paths.filter(p => !has_removed_segment(p, removed_set))
+    if (last_clicked_node && has_removed_segment(last_clicked_node, removed_set)) {
+      last_clicked_node = null
+    }
+  }
+
+  function remove_deleted_from_view (removed_set) {
+    let i = 0
+    while (i < view.length) {
+      if (has_removed_segment(view[i].instance_path, removed_set)) {
+        let j = i + 1
+        while (j < view.length && has_removed_segment(view[j].instance_path, removed_set)) j++
+        splice_view_and_dom(i, j, [])
+      } else {
+        i++
+      }
+    }
+  }
+
+  function get_hubs_start (idx) {
+    const prefix = `${view[idx].instance_path}|`
+    let start = idx
+    while (start > 0 && view[start - 1].instance_path.startsWith(prefix)) start--
+    return start
+  }
+
+  function get_subs_end (idx) {
+    const prefix = `${view[idx].instance_path}|`
+    let end = idx + 1
+    while (end < view.length && view[end].instance_path.startsWith(prefix)) end++
+    return end
+  }
+
+  function get_subtree_range (idx) {
+    return [get_hubs_start(idx), get_subs_end(idx)]
+  }
+
+  function collect_direct_children (from_idx, to_idx, child_depth, is_hub) {
+    const list = []
+    for (let i = from_idx; i < to_idx; i++) {
+      if (view[i].depth === child_depth && view[i].is_hub === is_hub) {
+        list.push(view[i])
+      }
+    }
+    return list
+  }
+
+  async function patch_node_instance (target_instance_path, fresh_entry) {
+    const idx = view.findIndex(n => n.instance_path === target_instance_path)
+    if (idx === -1) return
+    const node = view[idx]
+    node.entry = fresh_entry
+
+    if (idx >= start_index && idx < end_index) {
+      re_render_node(target_instance_path)
+    }
+
+    const state = get_or_create_state(instance_states, target_instance_path)
+    if (state.expanded_hubs) {
+      await patch_expanded_hubs(target_instance_path, fresh_entry)
+    }
+    if (state.expanded_subs) {
+      await patch_expanded_subs(target_instance_path, fresh_entry)
+    }
+  }
+
+  async function patch_expanded_hubs (parent_instance_path, fresh_entry) {
+    const n_idx = view.findIndex(n => n.instance_path === parent_instance_path)
+    if (n_idx === -1) return
+    const node = view[n_idx]
+    const fresh_hubs = Array.isArray(fresh_entry.hubs) ? fresh_entry.hubs : []
+    const hubs_start = get_hubs_start(n_idx)
+    const existing_hubs = collect_direct_children(hubs_start, n_idx, node.depth + 1, true)
+
+    const same_order = existing_hubs.length === fresh_hubs.length &&
+      existing_hubs.every((h, k) => h.base_path === fresh_hubs[k] && h.is_last_sub === (k === fresh_hubs.length - 1))
+    if (same_order) return
+
+    const { children_pipe_trail, is_hub_on_top } = await calculate_children_pipe_trail({
+      depth: node.depth,
+      is_hub: node.is_hub,
+      is_last_sub: node.is_last_sub,
+      is_first_hub: node.is_first_hub,
+      parent_pipe_trail: node.parent_pipe_trail,
+      parent_base_path: node.parent_base_path,
+      base_path: node.base_path,
+      db
+    })
+
+    const new_hubs_view = []
+    for (let i = 0; i < fresh_hubs.length; i++) {
+      const hub_view = await build_view_recursive({
+        base_path: fresh_hubs[i],
+        parent_instance_path: node.instance_path,
+        parent_base_path: node.base_path,
+        depth: node.depth + 1,
+        is_last_sub: i === fresh_hubs.length - 1,
+        is_hub: true,
+        is_first_hub: node.is_hub ? is_hub_on_top : false,
+        parent_pipe_trail: children_pipe_trail,
+        instance_states,
+        db
+      })
+      new_hubs_view.push(...hub_view)
+    }
+
+    const cur_n_idx = view.findIndex(n => n.instance_path === parent_instance_path)
+    if (cur_n_idx !== -1) {
+      splice_view_and_dom(get_hubs_start(cur_n_idx), cur_n_idx, new_hubs_view)
+    }
+  }
+
+  async function patch_expanded_subs (parent_instance_path, fresh_entry) {
+    let n_idx = view.findIndex(n => n.instance_path === parent_instance_path)
+    if (n_idx === -1) return
+    const node = view[n_idx]
+    const fresh_subs = Array.isArray(fresh_entry.subs) ? fresh_entry.subs : []
+    const existing_subs = collect_direct_children(n_idx + 1, get_subs_end(n_idx), node.depth + 1, false)
+
+    const same_order = existing_subs.length === fresh_subs.length &&
+      existing_subs.every((s, k) => s.base_path === fresh_subs[k] && s.is_last_sub === (k === fresh_subs.length - 1))
+    if (same_order) return
+
+    const { children_pipe_trail } = await calculate_children_pipe_trail({
+      depth: node.depth,
+      is_hub: node.is_hub,
+      is_last_sub: node.is_last_sub,
+      is_first_hub: node.is_first_hub,
+      parent_pipe_trail: node.parent_pipe_trail,
+      parent_base_path: node.parent_base_path,
+      base_path: node.base_path,
+      db
+    })
+
+    const fresh_sub_set = new Set(fresh_subs)
+    for (let k = existing_subs.length - 1; k >= 0; k--) {
+      if (!fresh_sub_set.has(existing_subs[k].base_path)) {
+        const s_idx = view.findIndex(n => n.instance_path === existing_subs[k].instance_path)
+        if (s_idx !== -1) {
+          const [r_start, r_end] = get_subtree_range(s_idx)
+          splice_view_and_dom(r_start, r_end, [])
+        }
+      }
+    }
+
+    n_idx = view.findIndex(n => n.instance_path === parent_instance_path)
+    if (n_idx === -1) return
+    const remaining_subs = collect_direct_children(n_idx + 1, get_subs_end(n_idx), node.depth + 1, false)
+    const remaining_paths = remaining_subs.map(s => s.base_path)
+    const expected_remaining = fresh_subs.filter(p => remaining_paths.includes(p))
+    const order_preserved = remaining_paths.length === expected_remaining.length &&
+      remaining_paths.every((p, i) => p === expected_remaining[i])
+
+    if (!order_preserved) {
+      const new_subs_view = []
+      for (let i = 0; i < fresh_subs.length; i++) {
+        const sub_view = await build_sub_view(node, fresh_subs[i], i === fresh_subs.length - 1, children_pipe_trail)
+        new_subs_view.push(...sub_view)
+      }
+      const cur_n_idx = view.findIndex(n => n.instance_path === parent_instance_path)
+      if (cur_n_idx !== -1) {
+        splice_view_and_dom(cur_n_idx + 1, get_subs_end(cur_n_idx), new_subs_view)
+      }
+      return
+    }
+
+    let prev_end = null
+    for (let i = 0; i < fresh_subs.length; i++) {
+      const sub_path = fresh_subs[i]
+      const want_is_last = i === fresh_subs.length - 1
+      const sub_instance_path = `${node.instance_path}|${sub_path}`
+      const s_idx = view.findIndex(n => n.instance_path === sub_instance_path)
+
+      if (s_idx !== -1) {
+        if (view[s_idx].is_last_sub !== want_is_last) {
+          const [r_start, r_end] = get_subtree_range(s_idx)
+          const rebuilt = await build_sub_view(node, sub_path, want_is_last, children_pipe_trail)
+          splice_view_and_dom(r_start, r_end, rebuilt)
+        }
+        const updated_idx = view.findIndex(n => n.instance_path === sub_instance_path)
+        if (updated_idx !== -1) {
+          const [, r_end] = get_subtree_range(updated_idx)
+          prev_end = r_end
+        }
+      } else {
+        const sub_view = await build_sub_view(node, sub_path, want_is_last, children_pipe_trail)
+        if (sub_view.length === 0) continue
+        const insert_at = prev_end !== null
+          ? prev_end
+          : view.findIndex(n => n.instance_path === parent_instance_path) + 1
+        splice_view_and_dom(insert_at, insert_at, sub_view)
+        prev_end = insert_at + sub_view.length
+      }
+    }
+  }
+
+  function build_sub_view (parent_node, base_path, is_last_sub, parent_pipe_trail) {
+    return build_view_recursive({
+      base_path,
+      parent_instance_path: parent_node.instance_path,
+      parent_base_path: parent_node.base_path,
+      depth: parent_node.depth + 1,
+      is_last_sub,
+      is_hub: false,
+      parent_pipe_trail,
+      instance_states,
+      db
+    })
+  }
+
+  function render_view_range (from_idx, to_idx, before_el) {
+    if (to_idx <= from_idx) return
+    const fragment = document.createDocumentFragment()
+    for (let i = from_idx; i < to_idx; i++) {
+      if (view[i]) fragment.appendChild(create_node(view[i]))
+    }
+    container.insertBefore(fragment, before_el)
+  }
+
+  function get_rendered_dom_nodes () {
+    const nodes = []
+    let cur = top_sentinel.nextElementSibling
+    while (cur && cur !== bottom_sentinel) {
+      nodes.push(cur)
+      cur = cur.nextElementSibling
+    }
+    return nodes
+  }
+
+  function splice_view_and_dom (range_start, range_end, new_items) {
+    const row_h = node_height || 16
+    const old_scroll_top = container.scrollTop
+    const old_scroll_left = container.scrollLeft
+    const scroll_anchor_idx = Math.floor(old_scroll_top / row_h)
+
+    const old_slice = view.slice(range_start, range_end)
+    const old_len = range_end - range_start
+    const new_len = new_items.length
+    const delta = new_len - old_len
+
+    const old_paths = new Set(old_slice.map(n => n.instance_path))
+    const new_paths = new Set(new_items.map(n => n.instance_path))
+    is_loading_from_drive = true
+    for (const item of old_slice) {
+      if (!new_paths.has(item.instance_path)) {
+        remove_instance_from_view_tracking(item.base_path, item.instance_path)
+      }
+    }
+    for (const item of new_items) {
+      if (!old_paths.has(item.instance_path)) {
+        add_instance_to_view_tracking(item.base_path, item.instance_path)
+      }
+    }
+    is_loading_from_drive = false
+
+    view.splice(range_start, old_len, ...new_items)
+
+    if (range_end <= start_index && start_index > 0) {
+      start_index += delta
+      end_index += delta
+    } else if (range_start < end_index) {
+      const dom_nodes = get_rendered_dom_nodes()
+      const overlap_start = Math.max(start_index, range_start)
+      const overlap_old_end = Math.min(end_index, range_end)
+      const anchor_after = dom_nodes[overlap_old_end - start_index] || bottom_sentinel
+
+      for (let i = overlap_start - start_index; i < overlap_old_end - start_index; i++) {
+        if (dom_nodes[i]) dom_nodes[i].remove()
+      }
+
+      const has_prefix = start_index < range_start
+      const has_suffix = range_end < end_index
+      const new_start = has_prefix ? start_index : Math.max(range_start, Math.min(start_index, range_start + new_len))
+      const gap_start = has_prefix ? range_start : new_start
+      const gap_end = has_suffix
+        ? range_start + new_len
+        : Math.min(range_start + new_len, new_start + chunk_size * 2)
+
+      render_view_range(gap_start, gap_end, anchor_after)
+      start_index = new_start
+      end_index = has_suffix ? end_index + delta : gap_end
+    }
+
+    if (end_index < view.length && end_index - start_index < chunk_size * 2) {
+      const next_end = Math.min(view.length, start_index + chunk_size * 2)
+      render_view_range(end_index, next_end, bottom_sentinel)
+      end_index = next_end
+    }
+
+    if (start_index === end_index && view.length > 0) {
+      start_index = Math.max(0, view.length - chunk_size)
+      end_index = view.length
+      render_view_range(start_index, end_index, bottom_sentinel)
+    }
+
+    top_sentinel.style.height = `${start_index * row_h}px`
+    bottom_sentinel.style.height = `${Math.max(0, view.length - end_index) * row_h}px`
+    cleanup_dom(false)
+
+    let target_scroll_top = old_scroll_top
+    if (range_end <= scroll_anchor_idx && old_scroll_top > 0) {
+      target_scroll_top = Math.max(0, old_scroll_top + delta * row_h)
+    }
+    if (container.scrollTop !== target_scroll_top || container.scrollLeft !== old_scroll_left) {
+      container.scrollTop = target_scroll_top
+      container.scrollLeft = old_scroll_left
+      vertical_scroll_value = container.scrollTop
+      horizontal_scroll_value = container.scrollLeft
+    }
+  }
+
+  function snapshot_duplicates () {
+    const snap = {}
+    for (const [base_path, info] of Object.entries(duplicate_entries_map)) {
+      snap[base_path] = `${info.first_instance}|${info.instances.length}`
+    }
+    return snap
+  }
+
+  function rerender_changed_duplicates (old_dups) {
+    const changed = new Set()
+    for (const [base_path, sig] of Object.entries(old_dups)) {
+      const cur = duplicate_entries_map[base_path]
+      const cur_sig = cur ? `${cur.first_instance}|${cur.instances.length}` : null
+      if (cur_sig !== sig) changed.add(base_path)
+    }
+    for (const [base_path, cur] of Object.entries(duplicate_entries_map)) {
+      const cur_sig = `${cur.first_instance}|${cur.instances.length}`
+      if (old_dups[base_path] !== cur_sig) changed.add(base_path)
+    }
+    if (changed.size === 0) return
+    for (let i = start_index; i < end_index; i++) {
+      if (view[i] && changed.has(view[i].base_path)) {
+        re_render_node(view[i].instance_path)
+      }
+    }
+  }
   function send_message ({ type, refs = {}, data = {} }) {
     if (!_.storage) throw new Error('graph_explorer net_helper channel "storage" is not connected')
     return _.storage(type, refs, data)
@@ -7208,6 +7737,8 @@ async function graph_explorer (opts, invite) {
       root: () => send_db_request('db_root', {}),
       keys: () => send_db_request('db_keys', {}),
       raw: () => send_db_request('db_raw', {}),
+      put: (path, entry) => send_db_request('db_put', { path, entry }),
+      delete: (path) => send_db_request('db_delete', { path }),
       // Handle responses from page.js
       handle_response: (msg) => {
         if (!msg.refs || !msg.refs.cause) {
@@ -7489,6 +8020,7 @@ async function graph_explorer (opts, invite) {
     }
 
     paths.forEach((path, i) => flags_handler(path, data[i]))
+    render_menubar()
 
     function flags_handler (path, data) {
       const value = parse_json_data(data, path)
@@ -7559,6 +8091,7 @@ async function graph_explorer (opts, invite) {
       return
     }
     undo_stack = parsed_data
+    render_menubar()
   }
 
   // Helper to persist component state to the drive.
@@ -10054,7 +10587,7 @@ function fallback_module () {
   }
 }
 
-}).call(this)}).call(this,"/node_modules/graph-explorer/lib/graph_explorer.js")
+}).call(this)}).call(this,"/node_modules/devkit/node_modules/graph-explorer/lib/graph_explorer.js")
 },{"./net_helper":24,"STATE":1}],24:[function(require,module,exports){
 (function (__filename){(function (){
 module.exports = net
@@ -10111,11 +10644,218 @@ function net(id) {
   }
 }
 
-}).call(this)}).call(this,"/node_modules/graph-explorer/lib/net_helper/net_helper.js")
+}).call(this)}).call(this,"/node_modules/devkit/node_modules/graph-explorer/lib/net_helper/net_helper.js")
 },{}],25:[function(require,module,exports){
+module.exports = state_graph
+
+const file_type_map = {
+  html: 'html-file',
+  htm: 'html-file',
+  js: 'js-file',
+  mjs: 'js-file',
+  cjs: 'js-file',
+  css: 'css-file',
+  json: 'json-file'
+}
+
+function state_graph ({ root, entries } = {}) {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return {}
+
+  const root_id = (typeof root === 'string' && root in entries)
+    ? root
+    : ('/' in entries ? '/' : null)
+  if (!root_id) return {}
+
+  const { key_map, reverse_map } = build_key_maps(entries, root_id)
+  const index = index_state_entries(entries, key_map)
+  const graph = {}
+
+  for (const [state_id, entry] of Object.entries(entries)) {
+    const graph_key = key_map[state_id]
+    if (!graph_key) continue
+
+    if (index.dataset_ids.has(state_id)) {
+      graph[graph_key] = build_dataset_entry(state_id, graph_key, entry, key_map, index)
+    } else if (index.file_ids.has(state_id)) {
+      graph[graph_key] = build_file_entry(state_id, graph_key, entry, key_map, reverse_map, index)
+    } else {
+      graph[graph_key] = build_node_entry(state_id, graph_key, root_id, entry, key_map)
+    }
+  }
+
+  return graph
+}
+
+function build_key_maps (entries, root_id) {
+  const key_map = {}
+  const reverse_map = {}
+  const used = new Set(['/'])
+
+  key_map[root_id] = '/'
+  reverse_map['/'] = root_id
+
+  for (const [state_id, entry] of Object.entries(entries)) {
+    if (state_id === root_id) continue
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+
+    let candidate = state_id.replace(/\|/g, '_')
+    if (!candidate || candidate === '/') candidate = '_entry'
+    if (used.has(candidate)) {
+      let suffix = 1
+      while (used.has(`${candidate}_${suffix}`)) suffix++
+      candidate = `${candidate}_${suffix}`
+    }
+    used.add(candidate)
+    key_map[state_id] = candidate
+    reverse_map[candidate] = state_id
+  }
+
+  return { key_map, reverse_map }
+}
+
+function index_state_entries (entries, key_map) {
+  const active_datasets = new Set()
+  const dataset_ids = new Set()
+  const dataset_owner = {}
+  const file_datasets = {}
+
+  for (const [state_id, entry] of Object.entries(entries)) {
+    if (!key_map[state_id]) continue
+    if (Array.isArray(entry.files)) {
+      dataset_ids.add(state_id)
+      if (entry.node_id && key_map[entry.node_id]) dataset_owner[state_id] = entry.node_id
+      for (const file_id of entry.files) {
+        if (!key_map[file_id]) continue
+        if (!file_datasets[file_id]) file_datasets[file_id] = []
+        if (!file_datasets[file_id].includes(state_id)) file_datasets[file_id].push(state_id)
+      }
+    }
+    if (Array.isArray(entry.drive)) {
+      for (const ds_id of entry.drive) {
+        if (!key_map[ds_id]) continue
+        dataset_ids.add(ds_id)
+        if (!dataset_owner[ds_id]) dataset_owner[ds_id] = state_id
+      }
+    }
+    if (Array.isArray(entry.inputs)) {
+      for (const ds_id of entry.inputs) {
+        if (!key_map[ds_id]) continue
+        dataset_ids.add(ds_id)
+        active_datasets.add(ds_id)
+        if (!dataset_owner[ds_id]) dataset_owner[ds_id] = state_id
+      }
+    }
+  }
+
+  return {
+    active_datasets,
+    dataset_ids,
+    dataset_owner,
+    file_datasets,
+    file_ids: new Set(Object.keys(file_datasets))
+  }
+}
+
+function build_node_entry (state_id, graph_key, root_id, entry, key_map) {
+  const child_subs = map_unique_keys(entry.subs, key_map, graph_key)
+  const drive_list = [
+    ...(Array.isArray(entry.drive) ? entry.drive : []),
+    ...(Array.isArray(entry.inputs) ? entry.inputs : [])
+  ]
+  const drive_subs = map_unique_keys(drive_list, key_map, graph_key)
+  const subs = unique_list([...child_subs, ...drive_subs])
+  const hubs = state_id === root_id ? [] : map_unique_keys(entry.hubs, key_map, graph_key)
+
+  return {
+    id: state_id,
+    kind: 'node',
+    name: format_node_name(state_id, entry.name),
+    type: state_id === root_id ? 'root' : 'folder',
+    state_type: entry.type || null,
+    active: true,
+    subs,
+    hubs
+  }
+}
+
+function build_dataset_entry (state_id, graph_key, entry, key_map, index) {
+  const is_active = index.active_datasets.has(state_id)
+  const ds_type = entry.xtype || entry.type || 'dataset'
+  const ds_name = entry.name || 'default'
+  const owner_id = index.dataset_owner[state_id] || null
+  const hubs = owner_id && key_map[owner_id] && key_map[owner_id] !== graph_key
+    ? [key_map[owner_id]]
+    : []
+
+  return {
+    id: state_id,
+    kind: 'dataset',
+    name: is_active ? `${ds_type}/${ds_name} *` : `${ds_type}/${ds_name}`,
+    type: 'folder',
+    state_type: entry.type || ds_type,
+    xtype: entry.xtype || ds_type,
+    dataset_name: ds_name,
+    node_id: owner_id,
+    active: is_active,
+    subs: map_unique_keys(entry.files, key_map, graph_key),
+    hubs
+  }
+}
+
+function build_file_entry (state_id, graph_key, entry, key_map, reverse_map, index) {
+  const file_name = entry.name || state_id
+  const hubs = map_unique_keys(index.file_datasets[state_id], key_map, graph_key)
+  const active = hubs.some(hub_key => index.active_datasets.has(reverse_map[hub_key]))
+  const out = {
+    id: state_id,
+    kind: 'file',
+    name: file_name,
+    type: map_file_type(entry.type, file_name),
+    state_type: entry.type || null,
+    raw: entry.raw,
+    active,
+    subs: [],
+    hubs
+  }
+  if (entry.$ref !== undefined) out.$ref = entry.$ref
+  if (entry.filepath !== undefined) out.filepath = entry.filepath
+  return out
+}
+
+function format_node_name (state_id, name) {
+  const label = name || state_id
+  const match = state_id.match(/:(\d+)$/)
+  if (match && !label.endsWith(`:${match[1]}`)) return `${label}:${match[1]}`
+  return label
+}
+
+function map_file_type (ext, file_name) {
+  const raw_ext = (ext || String(file_name || '').split('.').pop() || '').toLowerCase()
+  return file_type_map[raw_ext] || 'file'
+}
+
+function map_unique_keys (ids, key_map, self_key) {
+  if (!Array.isArray(ids)) return []
+  const result = []
+  for (const id of ids) {
+    const mapped = key_map[id]
+    if (mapped && mapped !== self_key && !result.includes(mapped)) result.push(mapped)
+  }
+  return result
+}
+
+function unique_list (items) {
+  const result = []
+  for (const item of items) {
+    if (!result.includes(item)) result.push(item)
+  }
+  return result
+}
+
+},{}],26:[function(require,module,exports){
 module.exports = require('ui_gallery')
 
-},{"ui_gallery":32}],26:[function(require,module,exports){
+},{"ui_gallery":33}],27:[function(require,module,exports){
 module.exports = { resource }
 
 function resource (timeout = 1000) {
@@ -10141,7 +10881,7 @@ function resource (timeout = 1000) {
   }
 }
 
-},{}],27:[function(require,module,exports){
+},{}],28:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -10423,7 +11163,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/src/node_modules/menu/menu.js")
-},{"STATE":1}],28:[function(require,module,exports){
+},{"STATE":1}],29:[function(require,module,exports){
 (function (__filename){(function (){
 module.exports = net
 
@@ -10482,7 +11222,7 @@ function net (id) {
 }
 
 }).call(this)}).call(this,"/src/node_modules/net_helper/net_helper.js")
-},{}],29:[function(require,module,exports){
+},{}],30:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -10925,7 +11665,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/src/node_modules/quick_editor/quick_editor.js")
-},{"STATE":1,"helpers":26}],30:[function(require,module,exports){
+},{"STATE":1,"helpers":27}],31:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -11278,7 +12018,7 @@ function fallback_module () {
 }
 
 }).call(this)}).call(this,"/src/node_modules/tab_group/tab_group.js")
-},{"STATE":1,"action_bar":3,"action_executor":4,"net_helper":28,"program_container":15,"tabs":19}],31:[function(require,module,exports){
+},{"STATE":1,"action_bar":3,"action_executor":4,"net_helper":29,"program_container":15,"tabs":19}],32:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -11956,7 +12696,7 @@ function fallback_module() {
 }
 
 }).call(this)}).call(this,"/src/node_modules/tile_manager/tile_manager.js")
-},{"STATE":1,"devkit":2,"net_helper":28,"tab_group":30}],32:[function(require,module,exports){
+},{"STATE":1,"devkit":2,"net_helper":29,"tab_group":31}],33:[function(require,module,exports){
 (function (__filename){(function (){
 const STATE = require('STATE')
 const statedb = STATE(__filename)
@@ -12792,7 +13532,7 @@ function handle_admin_message (msg) {
 }
 
 }).call(this)}).call(this,"/src/node_modules/ui_gallery/index.js")
-},{"DOCS":1,"STATE":1,"action_bar":3,"action_executor":4,"actions":5,"console_history":6,"devkit":2,"graph_viewer":11,"helpers":26,"menu":27,"net_helper":28,"program_container":15,"quick_actions":16,"quick_editor":29,"steps_wizard":17,"tabbed_editor":18,"tabs":19,"tabsbar":20,"task_manager":21,"taskbar":22,"tile_manager":31}],33:[function(require,module,exports){
+},{"DOCS":1,"STATE":1,"action_bar":3,"action_executor":4,"actions":5,"console_history":6,"devkit":2,"graph_viewer":11,"helpers":27,"menu":28,"net_helper":29,"program_container":15,"quick_actions":16,"quick_editor":30,"steps_wizard":17,"tabbed_editor":18,"tabs":19,"tabsbar":20,"task_manager":21,"taskbar":22,"tile_manager":32}],34:[function(require,module,exports){
 const ui_gallery = require('../src/index')
 config().then(boot_default_page)
 
@@ -12813,4 +13553,4 @@ async function boot_default_page () {
   document.body.append(await ui_gallery())
 }
 
-},{"../src/index":25}]},{},[33]);
+},{"../src/index":26}]},{},[34]);
