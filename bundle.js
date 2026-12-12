@@ -10587,7 +10587,7 @@ function fallback_module () {
   }
 }
 
-}).call(this)}).call(this,"/node_modules/devkit/node_modules/graph-explorer/lib/graph_explorer.js")
+}).call(this)}).call(this,"/node_modules/graph-explorer/lib/graph_explorer.js")
 },{"./net_helper":24,"STATE":1}],24:[function(require,module,exports){
 (function (__filename){(function (){
 module.exports = net
@@ -10644,7 +10644,7 @@ function net(id) {
   }
 }
 
-}).call(this)}).call(this,"/node_modules/devkit/node_modules/graph-explorer/lib/net_helper/net_helper.js")
+}).call(this)}).call(this,"/node_modules/graph-explorer/lib/net_helper/net_helper.js")
 },{}],25:[function(require,module,exports){
 module.exports = state_graph
 
